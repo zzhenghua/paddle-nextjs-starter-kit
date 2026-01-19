@@ -23,9 +23,15 @@ export function HomePage() {
         <HomePageBackground />
         <Header user={user} />
         <HeroSection />
+        <div>
+          <p>PADDLE_ENV: {process.env.NEXT_PUBLIC_PADDLE_ENV}</p>
+          <p>SUPABASE_URL: {process.env.NEXT_PUBLIC_SUPABASE_URL}</p>
+          <p>CLIENT_TOKEN: {process.env.NEXT_PUBLIC_PADDLE_CLIENT_TOKEN}</p>
+        </div>
         <Pricing country={country} />
         <Footer />
       </div>
+      
     </>
   );
 }
