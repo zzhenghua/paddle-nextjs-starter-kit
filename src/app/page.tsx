@@ -1,5 +1,5 @@
-import { HomePage } from '@/components/home/home-page';
+import NewHomePage from '@/app/new-home/page';
 
 export default function Home() {
-  return <HomePage />;
+  return <NewHomePage />;
 }
