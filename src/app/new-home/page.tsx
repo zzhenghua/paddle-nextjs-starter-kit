@@ -4,25 +4,35 @@ import { useState } from 'react';
 import { createClient } from '@/utils/supabase/client';
 import { useUserInfo } from '@/hooks/useUserInfo';
 import { useToast } from '@/components/ui/use-toast';
+import { useLocale } from '@/lib/locale-context';
 import Header from '@/components/home/header/header';
 import { Footer } from '@/components/home/footer/footer';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Volume2, Mic, Zap, Shield, Globe, Clock } from 'lucide-react';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Volume2, Mic, Zap, Shield, Globe, Clock, Languages } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { Locale } from '@/locales';
 
 export default function NewHomePage() {
   const supabase = createClient();
   const { user } = useUserInfo(supabase);
   const { toast } = useToast();
+  const { locale, setLocale, t } = useLocale();
   const router = useRouter();
 
   const handleStartUsing = () => {
     if (!user) {
       toast({
-        title: '请先登录',
-        description: '使用文字转语音功能需要先登录',
+        title: t.tts.toast.pleaseLogin,
+        description: t.tts.toast.pleaseLoginDesc,
         variant: 'destructive',
       });
       router.push('/login');
@@ -31,17 +41,34 @@ export default function NewHomePage() {
     router.push('/text-to-speech');
   };
 
+  const handleLocaleChange = (newLocale: Locale) => {
+    setLocale(newLocale);
+  };
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
       <Header user={user} />
+      {/* Language Switcher */}
+      <div className="fixed top-20 right-6 z-50">
+        <Select value={locale} onValueChange={(value) => handleLocaleChange(value as Locale)}>
+          <SelectTrigger className="w-[140px]">
+            <Languages className="w-4 h-4 mr-2" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="zh">中文</SelectItem>
+            <SelectItem value="en">English</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <div className="max-w-7xl mx-auto px-6 py-12">
         {/* Hero Section */}
         <div className="text-center mb-16">
           <h1 className="text-5xl md:text-6xl font-bold text-slate-900 dark:text-slate-100 mb-6">
-            文字转语音工具
+            {t.home.heroTitle}
           </h1>
           <p className="text-xl text-slate-600 dark:text-slate-400 mb-8 max-w-2xl mx-auto">
-            使用先进的 AI 技术，将文本转换为自然流畅的语音。支持多种语音类型、语速和音调调节。
+            {t.home.heroSubtitle}
           </p>
           <div className="flex gap-4 justify-center">
             <Button size="lg" className="text-lg px-8 py-6" onClick={handleStartUsing}>

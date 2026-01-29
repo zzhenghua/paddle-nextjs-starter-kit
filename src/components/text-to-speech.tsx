@@ -110,13 +110,127 @@ export default function TextToSpeech() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [currentAudioUrl, setCurrentAudioUrl] = useState<string>('');
   const [audio, setAudio] = useState<HTMLAudioElement | null>(null);
+  const [hasActiveSubscription, setHasActiveSubscription] = useState(false);
+  const [dailyUsageCount, setDailyUsageCount] = useState(0);
 
   const { toast } = useToast();
 
-  // 加载历史记录
+  // 加载历史记录和使用次数
   useEffect(() => {
     loadHistory();
-  }, []);
+    checkSubscription();
+    loadDailyUsage();
+  }, [user]);
+
+  // 检查订阅状态
+  const checkSubscription = async () => {
+    if (!user?.email) return;
+
+    try {
+      // 从 customers 表获取 customer_id
+      const { data: customerData } = await supabase
+        .from('customers')
+        .select('customer_id')
+        .eq('email', user.email)
+        .single();
+
+      if (!customerData?.customer_id) {
+        setHasActiveSubscription(false);
+        return;
+      }
+
+      // 从 subscriptions 表查询活跃订阅
+      const { data: subscriptions } = await supabase
+        .from('subscriptions')
+        .select('subscription_status')
+        .eq('customer_id', customerData.customer_id)
+        .in('subscription_status', ['active', 'trialing']);
+
+      setHasActiveSubscription(!!subscriptions && subscriptions.length > 0);
+    } catch (error) {
+      console.error('检查订阅状态失败', error);
+      setHasActiveSubscription(false);
+    }
+  };
+
+  // 加载今日使用次数
+  const loadDailyUsage = async () => {
+    if (!user?.id) return;
+
+    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD 格式
+
+    try {
+      const { data, error } = await supabase
+        .from('tts_usage')
+        .select('usage_count')
+        .eq('user_id', user.id)
+        .eq('usage_date', today)
+        .single();
+
+      if (error) {
+        if (error.code === 'PGRST116') {
+          // 没有记录，初始化为0
+          setDailyUsageCount(0);
+        } else {
+          console.error('加载使用次数失败', error);
+          setDailyUsageCount(0);
+        }
+      } else {
+        setDailyUsageCount(data?.usage_count || 0);
+      }
+    } catch (error) {
+      console.error('加载使用次数失败', error);
+      setDailyUsageCount(0);
+    }
+  };
+
+  // 保存今日使用次数
+  const saveDailyUsage = async (count: number) => {
+    if (!user?.id) return;
+
+    const today = new Date().toISOString().split('T')[0];
+
+    try {
+      const { data: existingRecord, error: fetchError } = await supabase
+        .from('tts_usage')
+        .select('id')
+        .eq('user_id', user.id)
+        .eq('usage_date', today)
+        .single();
+
+      if (fetchError && fetchError.code !== 'PGRST116') {
+        console.error('查询使用记录失败', fetchError);
+        return;
+      }
+
+      if (existingRecord?.id) {
+        // 更新现有记录
+        const { error: updateError } = await supabase
+          .from('tts_usage')
+          .update({ usage_count: count, updated_at: new Date().toISOString() })
+          .eq('id', existingRecord.id);
+
+        if (updateError) {
+          console.error('更新使用次数失败', updateError);
+        } else {
+          setDailyUsageCount(count);
+        }
+      } else {
+        // 插入新记录
+        const { error: insertError } = await supabase
+          .from('tts_usage')
+          .insert({ user_id: user.id, usage_date: today, usage_count: count });
+
+        if (insertError) {
+          console.error('插入使用记录失败', insertError);
+        } else {
+          setDailyUsageCount(count);
+        }
+      }
+    } catch (error) {
+      console.error('保存使用次数失败', error);
+    }
+  };
 
   const loadHistory = () => {
     localStorage.removeItem('speechHistory');
@@ -141,7 +255,8 @@ export default function TextToSpeech() {
 
   const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const text = e.target.value;
-    if (text.length <= 1500) {
+    const maxLength = hasActiveSubscription ? 1500 : 500;
+    if (text.length <= maxLength) {
       setTextContent(text);
     }
   };
@@ -162,8 +277,19 @@ export default function TextToSpeech() {
         description: '使用语音生成功能需要先登录',
         variant: 'destructive',
       });
-      // 可以跳转到登录页面
       window.location.href = '/login';
+      return;
+    }
+
+    // 检查使用次数限制
+    if (!hasActiveSubscription && dailyUsageCount >= 3) {
+      toast({
+        title: '今日免费次数已用完',
+        description: '每日免费使用3次，订阅后可无限使用',
+        variant: 'destructive',
+      });
+      // 可以跳转到订阅页面
+      window.location.href = '/pricing';
       return;
     }
 
@@ -176,6 +302,17 @@ export default function TextToSpeech() {
         title: '请先输入文本',
         variant: 'destructive',
       });
+      return;
+    }
+
+    // 再次检查使用次数（防止绕过）
+    if (!hasActiveSubscription && dailyUsageCount >= 3) {
+      toast({
+        title: '今日免费次数已用完',
+        description: '每日免费使用3次，订阅后可无限使用',
+        variant: 'destructive',
+      });
+      window.location.href = '/pricing';
       return;
     }
 
@@ -236,6 +373,11 @@ export default function TextToSpeech() {
           title: '语音生成成功',
         });
 
+        // 更新使用次数（非订阅用户）
+        if (!hasActiveSubscription) {
+          saveDailyUsage(dailyUsageCount + 1);
+        }
+
         if (autoPlay) {
           playAudio(audioUrl);
         }
@@ -266,6 +408,11 @@ export default function TextToSpeech() {
         toast({
           title: '语音生成成功',
         });
+
+        // 更新使用次数（非订阅用户）
+        if (!hasActiveSubscription) {
+          saveDailyUsage(dailyUsageCount + 1);
+        }
 
         if (autoPlay) {
           playAudio(audioUrl);
@@ -401,10 +548,24 @@ export default function TextToSpeech() {
     <div className="min-h-screen bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
       <Header user={user} />
       <div className="max-w-4xl mx-auto p-6">
-        <Card className="p-6 mb-6">
-          <h1 className="text-3xl font-bold text-center mb-6 text-slate-800 dark:text-slate-100">
-            文字转语音
-          </h1>
+          <Card className="p-6 mb-6">
+          <div className="flex justify-between items-center mb-6">
+            <h1 className="text-3xl font-bold text-slate-800 dark:text-slate-100">
+              文字转语音
+            </h1>
+            <div className="text-sm text-slate-600 dark:text-slate-400">
+              {hasActiveSubscription ? (
+                <span className="flex items-center gap-2">
+                  <span className="w-2 h-2 bg-green-500 rounded-full"></span>
+                  已订阅，无限使用
+                </span>
+              ) : (
+                <span>
+                  今日免费: {dailyUsageCount}/3
+                </span>
+              )}
+            </div>
+          </div>
 
           {/* 文本输入区域 */}
           <div className="mb-6">
@@ -413,7 +574,12 @@ export default function TextToSpeech() {
                 输入文本
               </Label>
               <span className="text-sm text-slate-500 dark:text-slate-400">
-                {textContent.length}/1500
+                {textContent.length}/{hasActiveSubscription ? 1500 : 500}
+                {!hasActiveSubscription && (
+                  <span className="ml-2 text-xs text-amber-600 dark:text-amber-400">
+                    (订阅后可输入1500字)
+                  </span>
+                )}
               </span>
             </div>
             <textarea
@@ -422,7 +588,7 @@ export default function TextToSpeech() {
               onChange={handleTextChange}
               placeholder="请输入要转换的文字内容..."
               className="w-full h-48 px-4 py-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-              maxLength={1500}
+              maxLength={hasActiveSubscription ? 1500 : 500}
             />
           </div>
 
